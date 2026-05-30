@@ -1,0 +1,896 @@
+; =====================================================================
+;   MINI BANKING SYSTEM
+;   Course   : Computer Organization and Assembly Language (COAL)
+;   Group    : Salman Ahsan (041), Umer Zahoor (033), Muhammad Talha (030)
+;   Class    : BS-CS (4A)  |  Teacher: M. Saad
+;   Platform : x86 (32-bit) MASM with Irvine32 library
+;
+;   Features (per proposal & presentation):
+;     1. Create New Account
+;     2. Login to Account
+;     3. Check Balance
+;     4. Deposit Money
+;     5. Withdraw Money
+;     6. View All Accounts
+      7. Delete Account
+;     8. Exit Program
+;
+;   Storage strategy: parallel arrays in the .data segment.
+; =====================================================================
+
+INCLUDE Irvine32.inc
+
+; ---------------- CONSTANTS ----------------
+MAX_ACCOUNTS    EQU 20      ; maximum number of accounts supported
+NAME_LEN        EQU 30      ; max bytes per account name
+PASS_LEN        EQU 20      ; max bytes per account password
+BUF_LEN         EQU 50      ; generic input buffer length
+
+.data
+; ---------------- PARALLEL ARRAYS (account storage) ----------------
+accountIDs       DD MAX_ACCOUNTS DUP(0)
+accountNames     DB MAX_ACCOUNTS * NAME_LEN  DUP(0)
+accountPasswords DB MAX_ACCOUNTS * PASS_LEN  DUP(0)
+accountBalances  DD MAX_ACCOUNTS DUP(0)
+accountStatus    DB MAX_ACCOUNTS DUP(0)
+
+; ---------------- SUPPORTING VARIABLES ----------------
+totalAccounts    DD 0
+currentUserIndex DD -1
+nextAccountID    DD 1001
+inputBuffer      DB BUF_LEN DUP(0)
+tempPassBuffer   DB PASS_LEN+1 DUP(0)
+
+; ---------------- UI / PROMPT STRINGS ----------------
+hdr1   BYTE "====================================",0
+hdr2   BYTE "        MINI BANKING SYSTEM         ",0
+hdr3   BYTE "====================================",0
+
+opt1   BYTE "1. Create New Account",0
+opt2   BYTE "2. Login to Account",0
+opt3   BYTE "3. Check Balance",0
+opt4   BYTE "4. Deposit Money",0
+opt5   BYTE "5. Withdraw Money",0
+opt6   BYTE "6. View All Accounts",0
+opt7   BYTE "7. Delete Account",0
+opt8   BYTE "8. Exit Program",0
+
+promptChoice  BYTE "Enter your choice: ",0
+invalidChoice BYTE "Invalid choice. Please select 1-8.",0
+
+createHdr     BYTE "----- CREATE NEW ACCOUNT -----",0
+askName       BYTE "Enter account holder name: ",0
+askPass       BYTE "Enter password: ",0
+createOk      BYTE "Account created successfully!",0
+createIdMsg   BYTE "Your Account ID is: ",0
+fullMsg       BYTE "Error: Maximum account limit reached.",0
+emptyNameMsg  BYTE "Error: Name cannot be empty.",0
+
+loginHdr      BYTE "----- LOGIN TO ACCOUNT -----",0
+askId         BYTE "Enter your Account ID: ",0
+loginOk       BYTE "Login successful! Welcome, ",0
+loginFail     BYTE "Login failed. Invalid ID or password.",0
+
+mustLogin     BYTE "You must login first to perform this action.",0
+balHdr        BYTE "----- ACCOUNT BALANCE -----",0
+balMsg        BYTE "Current balance: $",0
+
+depHdr        BYTE "----- DEPOSIT MONEY -----",0
+askDep        BYTE "Enter amount to deposit: $",0
+depOk         BYTE "Deposit successful. New balance: $",0
+badAmount     BYTE "Error: amount must be greater than zero.",0
+
+wdHdr         BYTE "----- WITHDRAW MONEY -----",0
+askWd         BYTE "Enter amount to withdraw: $",0
+wdOk          BYTE "Withdrawal successful. New balance: $",0
+insufFunds    BYTE "Error: insufficient balance.",0
+
+viewHdr       BYTE "----- ALL REGISTERED ACCOUNTS -----",0
+viewCols      BYTE "ID      Name                          Balance",0
+viewSep       BYTE "----------------------------------------------",0
+noAccounts    BYTE "No accounts registered yet.",0
+
+delHdr        BYTE "----- DELETE ACCOUNT -----",0
+delConfirm    BYTE "Are you sure you want to delete this account? (Y/N): ",0
+delOk         BYTE "Account deleted successfully.",0
+delCancel     BYTE "Deletion cancelled.",0
+delNotFound   BYTE "Error: account not found or invalid password.",0
+delConfirmBuf DB 4 DUP(0)
+
+exitMsg       BYTE "Thank you for using Mini Banking System. Goodbye!",0
+
+pressKey      BYTE "Press any key to return to menu...",0
+space2        BYTE "  ",0
+spaceOne      BYTE " ",0
+
+.code
+; =====================================================================
+;   MAIN -- program entry point and main menu loop
+; =====================================================================
+main PROC
+mainLoop:
+    call ShowMenu
+
+    mov  edx, OFFSET promptChoice
+    call WriteString
+    call ReadInt
+    call Crlf
+
+    cmp  eax, 1
+    je   doCreate
+    cmp  eax, 2
+    je   doLogin
+    cmp  eax, 3
+    je   doBalance
+    cmp  eax, 4
+    je   doDeposit
+    cmp  eax, 5
+    je   doWithdraw
+    cmp  eax, 6
+    je   doViewAll
+    cmp  eax, 7
+    je   doDelete
+    cmp  eax, 8
+    je   doExit
+
+    mov  edx, OFFSET invalidChoice
+    call WriteString
+    call Crlf
+    call PauseForKey
+    jmp  mainLoop
+
+doCreate:
+    call CreateAccount
+    call PauseForKey
+    jmp  mainLoop
+
+doLogin:
+    call LoginAccount
+    call PauseForKey
+    jmp  mainLoop
+
+doBalance:
+    call CheckBalance
+    call PauseForKey
+    jmp  mainLoop
+
+doDeposit:
+    call DepositMoney
+    call PauseForKey
+    jmp  mainLoop
+
+doWithdraw:
+    call WithdrawMoney
+    call PauseForKey
+    jmp  mainLoop
+
+doViewAll:
+    call ViewAllAccounts
+    call PauseForKey
+    jmp  mainLoop
+
+doDelete:
+    call DeleteAccount
+    call PauseForKey
+    jmp  mainLoop
+
+doExit:
+    mov  edx, OFFSET exitMsg
+    call WriteString
+    call Crlf
+    exit
+main ENDP
+
+; =====================================================================
+;   ShowMenu
+; =====================================================================
+ShowMenu PROC
+    call Clrscr
+    mov  edx, OFFSET hdr1
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET hdr2
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET hdr3
+    call WriteString
+    call Crlf
+    call Crlf
+
+    mov  edx, OFFSET opt1
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET opt2
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET opt3
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET opt4
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET opt5
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET opt6
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET opt7
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET opt8
+    call WriteString
+    call Crlf
+    call Crlf
+    ret
+ShowMenu ENDP
+
+; =====================================================================
+;   PauseForKey
+; =====================================================================
+PauseForKey PROC
+    call Crlf
+    mov  edx, OFFSET pressKey
+    call WriteString
+    call WaitMsg
+    ret
+PauseForKey ENDP
+
+; =====================================================================
+;   StrCompare -- compares null-terminated strings at EDI and ESI
+;   Returns EAX = 1 if equal, EAX = 0 otherwise.
+;   Preserves EDI, ESI, EBX.
+; =====================================================================
+StrCompare PROC
+    push esi
+    push edi
+    push ebx
+scLoop:
+    mov  al, [esi]
+    mov  bl, [edi]
+    cmp  al, bl
+    jne  scNotEqual
+    cmp  al, 0
+    je   scEqual
+    inc  esi
+    inc  edi
+    jmp  scLoop
+scEqual:
+    pop  ebx
+    pop  edi
+    pop  esi
+    mov  eax, 1
+    ret
+scNotEqual:
+    pop  ebx
+    pop  edi
+    pop  esi
+    mov  eax, 0
+    ret
+StrCompare ENDP
+
+; =====================================================================
+;   CreateAccount
+; =====================================================================
+CreateAccount PROC
+    push eax
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+
+    mov  edx, OFFSET createHdr
+    call WriteString
+    call Crlf
+
+    mov  eax, totalAccounts
+    cmp  eax, MAX_ACCOUNTS
+    jl   spaceAvailable
+    mov  edx, OFFSET fullMsg
+    call WriteString
+    call Crlf
+    jmp  caDone
+
+spaceAvailable:
+    mov  edx, OFFSET askName
+    call WriteString
+
+    mov  eax, totalAccounts
+    mov  ebx, NAME_LEN
+    mul  ebx
+    mov  edi, OFFSET accountNames
+    add  edi, eax
+
+    mov  edx, edi
+    mov  ecx, NAME_LEN - 1
+    call ReadString
+
+    cmp  BYTE PTR [edi], 0
+    jne  nameOk
+    mov  edx, OFFSET emptyNameMsg
+    call WriteString
+    call Crlf
+    jmp  caDone
+
+nameOk:
+    mov  edx, OFFSET askPass
+    call WriteString
+
+    mov  eax, totalAccounts
+    mov  ebx, PASS_LEN
+    mul  ebx
+    mov  edi, OFFSET accountPasswords
+    add  edi, eax
+
+    mov  edx, edi
+    mov  ecx, PASS_LEN - 1
+    call ReadString
+
+    ; assign account ID at index i
+    mov  eax, totalAccounts
+    shl  eax, 2                  ; i * 4
+    mov  esi, OFFSET accountIDs
+    add  esi, eax
+    mov  eax, nextAccountID
+    mov  [esi], eax
+
+    ; initial balance = 0
+    mov  eax, totalAccounts
+    shl  eax, 2
+    mov  esi, OFFSET accountBalances
+    add  esi, eax
+    mov  DWORD PTR [esi], 0
+
+    ; set status = 1
+    mov  eax, totalAccounts
+    mov  esi, OFFSET accountStatus
+    add  esi, eax
+    mov  BYTE PTR [esi], 1
+
+    mov  edx, OFFSET createOk
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET createIdMsg
+    call WriteString
+    mov  eax, nextAccountID
+    call WriteDec
+    call Crlf
+
+    inc  totalAccounts
+    inc  nextAccountID
+
+caDone:
+    pop  edi
+    pop  esi
+    pop  edx
+    pop  ecx
+    pop  ebx
+    pop  eax
+    ret
+CreateAccount ENDP
+
+; =====================================================================
+;   LoginAccount
+; =====================================================================
+LoginAccount PROC
+    push eax
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+
+    mov  edx, OFFSET loginHdr
+    call WriteString
+    call Crlf
+
+    mov  edx, OFFSET askId
+    call WriteString
+    call ReadInt
+    mov  ebx, eax              ; EBX = entered ID
+
+    mov  edx, OFFSET askPass
+    call WriteString
+    mov  edx, OFFSET tempPassBuffer
+    mov  ecx, PASS_LEN - 1
+    call ReadString
+
+    mov  ecx, totalAccounts
+    cmp  ecx, 0
+    je   loginNoMatch
+
+    mov  esi, 0
+searchLoop:
+    ; check status active
+    mov  edi, OFFSET accountStatus
+    add  edi, esi
+    cmp  BYTE PTR [edi], 1
+    jne  nextAcct
+
+    ; compare ID
+    mov  eax, esi
+    shl  eax, 2
+    mov  edi, OFFSET accountIDs
+    add  edi, eax
+    mov  eax, [edi]
+    cmp  eax, ebx
+    jne  nextAcct
+
+    ; compare passwords: EDI = stored password row
+    mov  eax, esi
+    mov  edx, PASS_LEN
+    mul  edx                   ; EAX = esi * PASS_LEN
+    mov  edi, OFFSET accountPasswords
+    add  edi, eax
+
+    push esi
+    mov  esi, OFFSET tempPassBuffer
+    call StrCompare            ; EAX = 1 if equal
+    pop  esi
+    cmp  eax, 1
+    jne  nextAcct
+
+    ; --- match! ---
+    mov  currentUserIndex, esi
+    mov  edx, OFFSET loginOk
+    call WriteString
+
+    ; print name
+    mov  eax, esi
+    mov  edx, NAME_LEN
+    mul  edx
+    mov  edx, OFFSET accountNames
+    add  edx, eax
+    call WriteString
+    call Crlf
+    jmp  loginDone
+
+nextAcct:
+    inc  esi
+    dec  ecx
+    jnz  searchLoop
+
+loginNoMatch:
+    mov  edx, OFFSET loginFail
+    call WriteString
+    call Crlf
+
+loginDone:
+    pop  edi
+    pop  esi
+    pop  edx
+    pop  ecx
+    pop  ebx
+    pop  eax
+    ret
+LoginAccount ENDP
+
+; =====================================================================
+;   CheckBalance
+; =====================================================================
+CheckBalance PROC
+    push eax
+    push ebx
+    push edx
+    push esi
+
+    mov  edx, OFFSET balHdr
+    call WriteString
+    call Crlf
+
+    mov  eax, currentUserIndex
+    cmp  eax, -1
+    jne  cbLoggedIn
+    mov  edx, OFFSET mustLogin
+    call WriteString
+    call Crlf
+    jmp  cbDone
+
+cbLoggedIn:
+    mov  edx, OFFSET balMsg
+    call WriteString
+    mov  eax, currentUserIndex
+    shl  eax, 2
+    mov  esi, OFFSET accountBalances
+    add  esi, eax
+    mov  eax, [esi]
+    call WriteDec
+    call Crlf
+
+cbDone:
+    pop  esi
+    pop  edx
+    pop  ebx
+    pop  eax
+    ret
+CheckBalance ENDP
+
+; =====================================================================
+;   DepositMoney
+; =====================================================================
+DepositMoney PROC
+    push eax
+    push ebx
+    push edx
+    push esi
+
+    mov  edx, OFFSET depHdr
+    call WriteString
+    call Crlf
+
+    mov  eax, currentUserIndex
+    cmp  eax, -1
+    jne  depLoggedIn
+    mov  edx, OFFSET mustLogin
+    call WriteString
+    call Crlf
+    jmp  depDone
+
+depLoggedIn:
+    mov  edx, OFFSET askDep
+    call WriteString
+    call ReadInt
+    mov  ebx, eax
+
+    cmp  ebx, 0
+    jg   depValid
+    mov  edx, OFFSET badAmount
+    call WriteString
+    call Crlf
+    jmp  depDone
+
+depValid:
+    mov  eax, currentUserIndex
+    shl  eax, 2
+    mov  esi, OFFSET accountBalances
+    add  esi, eax
+    mov  eax, [esi]
+    add  eax, ebx
+    mov  [esi], eax
+
+    mov  edx, OFFSET depOk
+    call WriteString
+    call WriteDec
+    call Crlf
+
+depDone:
+    pop  esi
+    pop  edx
+    pop  ebx
+    pop  eax
+    ret
+DepositMoney ENDP
+
+; =====================================================================
+;   WithdrawMoney
+; =====================================================================
+WithdrawMoney PROC
+    push eax
+    push ebx
+    push edx
+    push esi
+
+    mov  edx, OFFSET wdHdr
+    call WriteString
+    call Crlf
+
+    mov  eax, currentUserIndex
+    cmp  eax, -1
+    jne  wdLoggedIn
+    mov  edx, OFFSET mustLogin
+    call WriteString
+    call Crlf
+    jmp  wdDone
+
+wdLoggedIn:
+    mov  edx, OFFSET askWd
+    call WriteString
+    call ReadInt
+    mov  ebx, eax
+
+    cmp  ebx, 0
+    jg   wdAmountOk
+    mov  edx, OFFSET badAmount
+    call WriteString
+    call Crlf
+    jmp  wdDone
+
+wdAmountOk:
+    mov  eax, currentUserIndex
+    shl  eax, 2
+    mov  esi, OFFSET accountBalances
+    add  esi, eax
+    mov  eax, [esi]
+    cmp  eax, ebx
+    jge  wdValid
+    mov  edx, OFFSET insufFunds
+    call WriteString
+    call Crlf
+    jmp  wdDone
+
+wdValid:
+    sub  eax, ebx
+    mov  [esi], eax
+
+    mov  edx, OFFSET wdOk
+    call WriteString
+    call WriteDec
+    call Crlf
+
+wdDone:
+    pop  esi
+    pop  edx
+    pop  ebx
+    pop  eax
+    ret
+WithdrawMoney ENDP
+
+; =====================================================================
+;   ViewAllAccounts
+; =====================================================================
+ViewAllAccounts PROC
+    push eax
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+
+    mov  edx, OFFSET viewHdr
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET viewSep
+    call WriteString
+    call Crlf
+
+    mov  ecx, totalAccounts
+    cmp  ecx, 0
+    jne  printRows
+    mov  edx, OFFSET noAccounts
+    call WriteString
+    call Crlf
+    jmp  vaDone
+
+printRows:
+    mov  edx, OFFSET viewCols
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET viewSep
+    call WriteString
+    call Crlf
+
+    mov  esi, 0
+rowLoop:
+    ; skip inactive
+    mov  ebx, OFFSET accountStatus
+    add  ebx, esi
+    cmp  BYTE PTR [ebx], 1
+    jne  skipRow
+
+    ; ====== Column 1: ID (8 chars wide) ======
+    ; print ID number
+    mov  eax, esi
+    shl  eax, 2
+    mov  ebx, OFFSET accountIDs
+    add  ebx, eax
+    mov  eax, [ebx]
+    call WriteDec
+    ; pad with spaces so ID column is 8 chars wide
+    ; IDs start at 1001 (4 digits), so we need 8-4 = 4 spaces of padding
+    ; ECX is the outer rowLoop counter -- save it before inner loop
+    push ecx
+    mov  ecx, 4
+padId:
+    mov  edx, OFFSET spaceOne
+    call WriteString
+    loop padId
+    pop  ecx
+
+    ; ====== Column 2: Name (30 chars wide) ======
+    ; print name char-by-char so we can count how many chars were written,
+    ; then pad to width 30
+    mov  eax, esi
+    push edx
+    mov  edx, NAME_LEN
+    mul  edx
+    pop  edx
+    mov  edi, OFFSET accountNames
+    add  edi, eax              ; EDI -> start of name string
+    mov  ebx, 0                ; EBX = char count
+printNameLoop:
+    mov  al, [edi]
+    cmp  al, 0
+    je   nameDone
+    call WriteChar
+    inc  edi
+    inc  ebx
+    jmp  printNameLoop
+nameDone:
+    ; pad with (30 - EBX) spaces -- save outer ECX again
+    push ecx
+    mov  ecx, 30
+    sub  ecx, ebx
+    cmp  ecx, 0
+    jle  nameNoPad
+padName:
+    mov  edx, OFFSET spaceOne
+    call WriteString
+    loop padName
+nameNoPad:
+    pop  ecx
+
+    ; ====== Column 3: Balance ======
+    ; print '$' then balance
+    mov  al, '$'
+    call WriteChar
+    mov  eax, esi
+    shl  eax, 2
+    mov  ebx, OFFSET accountBalances
+    add  ebx, eax
+    mov  eax, [ebx]
+    call WriteDec
+    call Crlf
+
+skipRow:
+    inc  esi
+    dec  ecx
+    jnz  rowLoop
+
+    mov  edx, OFFSET viewSep
+    call WriteString
+    call Crlf
+
+vaDone:
+    pop  edi
+    pop  esi
+    pop  edx
+    pop  ecx
+    pop  ebx
+    pop  eax
+    ret
+ViewAllAccounts ENDP
+
+; =====================================================================
+;   DeleteAccount -- soft-deletes an account after ID + password + Y/N
+;                    confirmation.
+;
+;   Logic:
+;     1. Ask for Account ID and password.
+;     2. Linear search through accountStatus[i]==1 entries to find a
+;        row where accountIDs[i] == entered ID AND the password
+;        matches (StrCompare).
+;     3. If no match -> print error and return.
+;     4. If matched -> ask "Are you sure? (Y/N)". Accept 'y' or 'Y'.
+;     5. On confirmation:
+;          - accountStatus[i] = 0  (soft delete; login/view will skip it)
+;          - accountBalances[i] = 0
+;          - if currentUserIndex == i, reset to -1 (log them out)
+; =====================================================================
+DeleteAccount PROC
+    push eax
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+
+    mov  edx, OFFSET delHdr
+    call WriteString
+    call Crlf
+
+    ; --- read account ID ---
+    mov  edx, OFFSET askId
+    call WriteString
+    call ReadInt
+    mov  ebx, eax              ; EBX = entered ID
+
+    ; --- read password ---
+    mov  edx, OFFSET askPass
+    call WriteString
+    mov  edx, OFFSET tempPassBuffer
+    mov  ecx, PASS_LEN - 1
+    call ReadString
+
+    ; --- linear search for matching active account ---
+    mov  ecx, totalAccounts
+    cmp  ecx, 0
+    je   delNoMatch
+
+    mov  esi, 0                ; index counter
+delSearchLoop:
+    ; must be active
+    mov  edi, OFFSET accountStatus
+    add  edi, esi
+    cmp  BYTE PTR [edi], 1
+    jne  delNextAcct
+
+    ; compare ID
+    mov  eax, esi
+    shl  eax, 2
+    mov  edi, OFFSET accountIDs
+    add  edi, eax
+    mov  eax, [edi]
+    cmp  eax, ebx
+    jne  delNextAcct
+
+    ; ID matched -> verify password
+    mov  eax, esi
+    mov  edx, PASS_LEN
+    mul  edx                   ; EAX = esi * PASS_LEN
+    mov  edi, OFFSET accountPasswords
+    add  edi, eax
+
+    push esi
+    mov  esi, OFFSET tempPassBuffer
+    call StrCompare            ; EAX = 1 if equal
+    pop  esi
+    cmp  eax, 1
+    jne  delNextAcct
+
+    ; --- match found at index ESI -> ask for confirmation ---
+    mov  edx, OFFSET delConfirm
+    call WriteString
+    mov  edx, OFFSET delConfirmBuf
+    mov  ecx, 3
+    call ReadString
+
+    ; check first character: must be 'Y' or 'y' to confirm
+    mov  al, BYTE PTR [delConfirmBuf]
+    cmp  al, 'Y'
+    je   delDoIt
+    cmp  al, 'y'
+    je   delDoIt
+
+    ; anything else -> cancel
+    mov  edx, OFFSET delCancel
+    call WriteString
+    call Crlf
+    jmp  delDone
+
+delDoIt:
+    ; accountStatus[esi] = 0 (soft delete)
+    mov  edi, OFFSET accountStatus
+    add  edi, esi
+    mov  BYTE PTR [edi], 0
+
+    ; accountBalances[esi] = 0
+    mov  eax, esi
+    shl  eax, 2
+    mov  edi, OFFSET accountBalances
+    add  edi, eax
+    mov  DWORD PTR [edi], 0
+
+    ; if currently logged-in user is the one being deleted, log them out
+    mov  eax, currentUserIndex
+    cmp  eax, esi
+    jne  delNotLoggedIn
+    mov  currentUserIndex, -1
+delNotLoggedIn:
+
+    mov  edx, OFFSET delOk
+    call WriteString
+    call Crlf
+    jmp  delDone
+
+delNextAcct:
+    inc  esi
+    dec  ecx
+    jnz  delSearchLoop
+
+delNoMatch:
+    mov  edx, OFFSET delNotFound
+    call WriteString
+    call Crlf
+
+delDone:
+    pop  edi
+    pop  esi
+    pop  edx
+    pop  ecx
+    pop  ebx
+    pop  eax
+    ret
+DeleteAccount ENDP
+
+END main
