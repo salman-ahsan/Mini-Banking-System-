@@ -1,0 +1,49 @@
+# =====================================================================
+# Visual Studio build artifacts
+# =====================================================================
+.vs/
+Debug/
+Release/
+x64/
+x86/
+ipch/
+
+# Build outputs
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.dll
+*.tlog
+
+# Visual Studio project files (keep source-only repo)
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.sln
+*.suo
+*.sdf
+*.opensdf
+
+# Visual Studio cache
+*.VC.db
+*.VC.opendb
+
+# =====================================================================
+# OS-specific files
+# =====================================================================
+# Windows
+Thumbs.db
+ehthumbs.db
+desktop.ini
+
+# macOS
+.DS_Store
+
+# =====================================================================
+# Editor backups
+# =====================================================================
+*.swp
+*.bak
+*~

@@ -5,15 +5,22 @@
 ;   Class    : BS-CS (4A)  |  Teacher: M. Saad
 ;   Platform : x86 (32-bit) MASM with Irvine32 library
 ;
-;   Features (per proposal & presentation):
+;   Features:
 ;     1. Create New Account
 ;     2. Login to Account
-;     3. Check Balance
-;     4. Deposit Money
-;     5. Withdraw Money
-;     6. View All Accounts
-      7. Delete Account
+;     3. Admin Login
+;     4. Check Balance
+;     5. Deposit Money
+;     6. Withdraw Money
+;     7. Delete My Account
 ;     8. Exit Program
+;
+;   Admin menu (after admin login):
+;     1. View All Accounts
+;     2. Delete Any Account
+;     3. Logout
+;
+;   Admin credentials: ID = 9999, password = "admin123"
 ;
 ;   Storage strategy: parallel arrays in the .data segment.
 ; =====================================================================
@@ -25,6 +32,7 @@ MAX_ACCOUNTS    EQU 20      ; maximum number of accounts supported
 NAME_LEN        EQU 30      ; max bytes per account name
 PASS_LEN        EQU 20      ; max bytes per account password
 BUF_LEN         EQU 50      ; generic input buffer length
+ADMIN_ID        EQU 9999    ; reserved admin account ID
 
 .data
 ; ---------------- PARALLEL ARRAYS (account storage) ----------------
@@ -37,9 +45,11 @@ accountStatus    DB MAX_ACCOUNTS DUP(0)
 ; ---------------- SUPPORTING VARIABLES ----------------
 totalAccounts    DD 0
 currentUserIndex DD -1
+isAdmin          DD 0          ; 1 = admin currently logged in
 nextAccountID    DD 1001
 inputBuffer      DB BUF_LEN DUP(0)
 tempPassBuffer   DB PASS_LEN+1 DUP(0)
+adminPassword    BYTE "admin123",0    ; hardcoded admin password
 
 ; ---------------- UI / PROMPT STRINGS ----------------
 hdr1   BYTE "====================================",0
@@ -48,12 +58,20 @@ hdr3   BYTE "====================================",0
 
 opt1   BYTE "1. Create New Account",0
 opt2   BYTE "2. Login to Account",0
-opt3   BYTE "3. Check Balance",0
-opt4   BYTE "4. Deposit Money",0
-opt5   BYTE "5. Withdraw Money",0
-opt6   BYTE "6. View All Accounts",0
-opt7   BYTE "7. Delete Account",0
+opt3   BYTE "3. Admin Login",0
+opt4   BYTE "4. Check Balance",0
+opt5   BYTE "5. Deposit Money",0
+opt6   BYTE "6. Withdraw Money",0
+opt7   BYTE "7. Delete My Account",0
 opt8   BYTE "8. Exit Program",0
+
+; ---- admin menu options ----
+admHdr1   BYTE "====================================",0
+admHdr2   BYTE "          ADMIN PANEL              ",0
+admHdr3   BYTE "====================================",0
+admOpt1   BYTE "1. View All Accounts",0
+admOpt2   BYTE "2. Delete Any Account",0
+admOpt3   BYTE "3. Logout",0
 
 promptChoice  BYTE "Enter your choice: ",0
 invalidChoice BYTE "Invalid choice. Please select 1-8.",0
@@ -70,6 +88,17 @@ loginHdr      BYTE "----- LOGIN TO ACCOUNT -----",0
 askId         BYTE "Enter your Account ID: ",0
 loginOk       BYTE "Login successful! Welcome, ",0
 loginFail     BYTE "Login failed. Invalid ID or password.",0
+reservedId    BYTE "Error: that Account ID is reserved. Use Admin Login.",0
+
+; ---- Admin login strings ----
+admLoginHdr   BYTE "----- ADMIN LOGIN -----",0
+admLoginOk   BYTE "Admin login successful. Welcome, Administrator!",0
+admLoginFail  BYTE "Admin login failed. Invalid credentials.",0
+admLogoutMsg  BYTE "Admin logged out.",0
+
+; ---- Admin delete strings ----
+admDelHdr     BYTE "----- ADMIN: DELETE ANY ACCOUNT -----",0
+admDelOk      BYTE "Account deleted by administrator.",0
 
 mustLogin     BYTE "You must login first to perform this action.",0
 balHdr        BYTE "----- ACCOUNT BALANCE -----",0
@@ -90,11 +119,13 @@ viewCols      BYTE "ID      Name                          Balance",0
 viewSep       BYTE "----------------------------------------------",0
 noAccounts    BYTE "No accounts registered yet.",0
 
-delHdr        BYTE "----- DELETE ACCOUNT -----",0
-delConfirm    BYTE "Are you sure you want to delete this account? (Y/N): ",0
-delOk         BYTE "Account deleted successfully.",0
+delHdr        BYTE "----- DELETE MY ACCOUNT -----",0
+delConfirmPwd BYTE "Enter your password to confirm deletion: ",0
+delConfirm    BYTE "Are you sure you want to delete YOUR account? (Y/N): ",0
+delOk         BYTE "Your account has been deleted successfully.",0
 delCancel     BYTE "Deletion cancelled.",0
-delNotFound   BYTE "Error: account not found or invalid password.",0
+delWrongPwd   BYTE "Error: incorrect password. Deletion aborted.",0
+delNotFound   BYTE "Error: account not found.",0
 delConfirmBuf DB 4 DUP(0)
 
 exitMsg       BYTE "Thank you for using Mini Banking System. Goodbye!",0
@@ -121,13 +152,13 @@ mainLoop:
     cmp  eax, 2
     je   doLogin
     cmp  eax, 3
-    je   doBalance
+    je   doAdminLogin
     cmp  eax, 4
-    je   doDeposit
+    je   doBalance
     cmp  eax, 5
-    je   doWithdraw
+    je   doDeposit
     cmp  eax, 6
-    je   doViewAll
+    je   doWithdraw
     cmp  eax, 7
     je   doDelete
     cmp  eax, 8
@@ -149,6 +180,16 @@ doLogin:
     call PauseForKey
     jmp  mainLoop
 
+doAdminLogin:
+    call AdminLogin
+    call PauseForKey
+    ; if AdminLogin succeeded, enter the admin menu loop
+    mov  eax, isAdmin
+    cmp  eax, 1
+    jne  mainLoop
+    call AdminMenuLoop
+    jmp  mainLoop
+
 doBalance:
     call CheckBalance
     call PauseForKey
@@ -161,11 +202,6 @@ doDeposit:
 
 doWithdraw:
     call WithdrawMoney
-    call PauseForKey
-    jmp  mainLoop
-
-doViewAll:
-    call ViewAllAccounts
     call PauseForKey
     jmp  mainLoop
 
@@ -390,6 +426,15 @@ LoginAccount PROC
     call ReadInt
     mov  ebx, eax              ; EBX = entered ID
 
+    ; reject reserved admin ID
+    cmp  ebx, ADMIN_ID
+    jne  loginIdOk
+    mov  edx, OFFSET reservedId
+    call WriteString
+    call Crlf
+    jmp  loginDone
+
+loginIdOk:
     mov  edx, OFFSET askPass
     call WriteString
     mov  edx, OFFSET tempPassBuffer
@@ -752,20 +797,21 @@ vaDone:
 ViewAllAccounts ENDP
 
 ; =====================================================================
-;   DeleteAccount -- soft-deletes an account after ID + password + Y/N
-;                    confirmation.
+;   DeleteAccount -- regular user deletes THEIR OWN account.
+;
+;   Security: this proc uses currentUserIndex directly. No way for a
+;   user to specify an arbitrary ID. Password re-entry + Y/N confirm
+;   provide double verification.
 ;
 ;   Logic:
-;     1. Ask for Account ID and password.
-;     2. Linear search through accountStatus[i]==1 entries to find a
-;        row where accountIDs[i] == entered ID AND the password
-;        matches (StrCompare).
-;     3. If no match -> print error and return.
-;     4. If matched -> ask "Are you sure? (Y/N)". Accept 'y' or 'Y'.
-;     5. On confirmation:
-;          - accountStatus[i] = 0  (soft delete; login/view will skip it)
-;          - accountBalances[i] = 0
-;          - if currentUserIndex == i, reset to -1 (log them out)
+;     1. Require login (currentUserIndex != -1).
+;     2. Ask user to re-enter their password as a confirmation step.
+;     3. Compare with stored password via StrCompare. Wrong -> abort.
+;     4. Ask "Are you sure? (Y/N)". Anything but Y -> cancel.
+;     5. On confirm:
+;          - accountStatus[currentUserIndex] = 0
+;          - accountBalances[currentUserIndex] = 0
+;          - currentUserIndex = -1   (auto-logout)
 ; =====================================================================
 DeleteAccount PROC
     push eax
@@ -779,107 +825,78 @@ DeleteAccount PROC
     call WriteString
     call Crlf
 
-    ; --- read account ID ---
-    mov  edx, OFFSET askId
+    ; --- require login ---
+    mov  eax, currentUserIndex
+    cmp  eax, -1
+    jne  delLoggedIn
+    mov  edx, OFFSET mustLogin
     call WriteString
-    call ReadInt
-    mov  ebx, eax              ; EBX = entered ID
+    call Crlf
+    jmp  delDone
 
-    ; --- read password ---
-    mov  edx, OFFSET askPass
+delLoggedIn:
+    ; --- ask for password confirmation ---
+    mov  edx, OFFSET delConfirmPwd
     call WriteString
     mov  edx, OFFSET tempPassBuffer
     mov  ecx, PASS_LEN - 1
     call ReadString
 
-    ; --- linear search for matching active account ---
-    mov  ecx, totalAccounts
-    cmp  ecx, 0
-    je   delNoMatch
-
-    mov  esi, 0                ; index counter
-delSearchLoop:
-    ; must be active
-    mov  edi, OFFSET accountStatus
-    add  edi, esi
-    cmp  BYTE PTR [edi], 1
-    jne  delNextAcct
-
-    ; compare ID
-    mov  eax, esi
-    shl  eax, 2
-    mov  edi, OFFSET accountIDs
-    add  edi, eax
-    mov  eax, [edi]
-    cmp  eax, ebx
-    jne  delNextAcct
-
-    ; ID matched -> verify password
-    mov  eax, esi
+    ; --- compare with stored password of currentUserIndex ---
+    mov  eax, currentUserIndex
     mov  edx, PASS_LEN
-    mul  edx                   ; EAX = esi * PASS_LEN
+    mul  edx                       ; EAX = currentUserIndex * PASS_LEN
     mov  edi, OFFSET accountPasswords
-    add  edi, eax
-
-    push esi
+    add  edi, eax                  ; EDI -> user's stored password
     mov  esi, OFFSET tempPassBuffer
-    call StrCompare            ; EAX = 1 if equal
-    pop  esi
+    call StrCompare                ; EAX = 1 if equal
     cmp  eax, 1
-    jne  delNextAcct
+    je   delPwdOk
 
-    ; --- match found at index ESI -> ask for confirmation ---
+    ; wrong password -> abort
+    mov  edx, OFFSET delWrongPwd
+    call WriteString
+    call Crlf
+    jmp  delDone
+
+delPwdOk:
+    ; --- ask Y/N confirmation ---
     mov  edx, OFFSET delConfirm
     call WriteString
     mov  edx, OFFSET delConfirmBuf
     mov  ecx, 3
     call ReadString
 
-    ; check first character: must be 'Y' or 'y' to confirm
     mov  al, BYTE PTR [delConfirmBuf]
     cmp  al, 'Y'
     je   delDoIt
     cmp  al, 'y'
     je   delDoIt
 
-    ; anything else -> cancel
+    ; cancel
     mov  edx, OFFSET delCancel
     call WriteString
     call Crlf
     jmp  delDone
 
 delDoIt:
-    ; accountStatus[esi] = 0 (soft delete)
+    ; soft-delete: status[currentUserIndex] = 0
+    mov  esi, currentUserIndex
     mov  edi, OFFSET accountStatus
     add  edi, esi
     mov  BYTE PTR [edi], 0
 
-    ; accountBalances[esi] = 0
-    mov  eax, esi
+    ; balance[currentUserIndex] = 0
+    mov  eax, currentUserIndex
     shl  eax, 2
     mov  edi, OFFSET accountBalances
     add  edi, eax
     mov  DWORD PTR [edi], 0
 
-    ; if currently logged-in user is the one being deleted, log them out
-    mov  eax, currentUserIndex
-    cmp  eax, esi
-    jne  delNotLoggedIn
+    ; auto-logout
     mov  currentUserIndex, -1
-delNotLoggedIn:
 
     mov  edx, OFFSET delOk
-    call WriteString
-    call Crlf
-    jmp  delDone
-
-delNextAcct:
-    inc  esi
-    dec  ecx
-    jnz  delSearchLoop
-
-delNoMatch:
-    mov  edx, OFFSET delNotFound
     call WriteString
     call Crlf
 
@@ -892,5 +909,263 @@ delDone:
     pop  eax
     ret
 DeleteAccount ENDP
+
+; =====================================================================
+;   AdminLogin -- authenticates the administrator.
+;
+;   Hardcoded credentials:
+;     - ID:       ADMIN_ID (9999)
+;     - Password: stored in adminPassword string ("admin123")
+;
+;   On success: sets isAdmin = 1. The main loop then transfers control
+;   to AdminMenuLoop until the admin logs out.
+; =====================================================================
+AdminLogin PROC
+    push eax
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+
+    mov  edx, OFFSET admLoginHdr
+    call WriteString
+    call Crlf
+
+    ; --- read admin ID ---
+    mov  edx, OFFSET askId
+    call WriteString
+    call ReadInt
+    mov  ebx, eax
+
+    ; --- read admin password ---
+    mov  edx, OFFSET askPass
+    call WriteString
+    mov  edx, OFFSET tempPassBuffer
+    mov  ecx, PASS_LEN - 1
+    call ReadString
+
+    ; --- verify ID ---
+    cmp  ebx, ADMIN_ID
+    jne  admLoginFailLbl
+
+    ; --- verify password against adminPassword ---
+    mov  edi, OFFSET adminPassword
+    mov  esi, OFFSET tempPassBuffer
+    call StrCompare
+    cmp  eax, 1
+    jne  admLoginFailLbl
+
+    ; success
+    mov  isAdmin, 1
+    mov  edx, OFFSET admLoginOk
+    call WriteString
+    call Crlf
+    jmp  admLoginDone
+
+admLoginFailLbl:
+    mov  edx, OFFSET admLoginFail
+    call WriteString
+    call Crlf
+
+admLoginDone:
+    pop  edi
+    pop  esi
+    pop  edx
+    pop  ecx
+    pop  ebx
+    pop  eax
+    ret
+AdminLogin ENDP
+
+; =====================================================================
+;   ShowAdminMenu -- prints the admin menu
+; =====================================================================
+ShowAdminMenu PROC
+    call Clrscr
+    mov  edx, OFFSET admHdr1
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET admHdr2
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET admHdr3
+    call WriteString
+    call Crlf
+    call Crlf
+
+    mov  edx, OFFSET admOpt1
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET admOpt2
+    call WriteString
+    call Crlf
+    mov  edx, OFFSET admOpt3
+    call WriteString
+    call Crlf
+    call Crlf
+    ret
+ShowAdminMenu ENDP
+
+; =====================================================================
+;   AdminMenuLoop -- the admin's own menu loop. Runs while isAdmin = 1.
+;
+;   Options:
+;     1. View All Accounts
+;     2. Delete Any Account (admin override)
+;     3. Logout (sets isAdmin = 0 and returns to main menu)
+; =====================================================================
+AdminMenuLoop PROC
+admLoop:
+    call ShowAdminMenu
+
+    mov  edx, OFFSET promptChoice
+    call WriteString
+    call ReadInt
+    call Crlf
+
+    cmp  eax, 1
+    je   admDoView
+    cmp  eax, 2
+    je   admDoDelete
+    cmp  eax, 3
+    je   admDoLogout
+
+    ; invalid
+    mov  edx, OFFSET invalidChoice
+    call WriteString
+    call Crlf
+    call PauseForKey
+    jmp  admLoop
+
+admDoView:
+    call ViewAllAccounts
+    call PauseForKey
+    jmp  admLoop
+
+admDoDelete:
+    call AdminDeleteAccount
+    call PauseForKey
+    jmp  admLoop
+
+admDoLogout:
+    mov  isAdmin, 0
+    mov  edx, OFFSET admLogoutMsg
+    call WriteString
+    call Crlf
+    call PauseForKey
+    ret
+AdminMenuLoop ENDP
+
+; =====================================================================
+;   AdminDeleteAccount -- admin can delete ANY account by ID.
+;
+;   No password required from admin (admin is already authenticated).
+;   Still requires Y/N confirmation to prevent accidental deletion.
+; =====================================================================
+AdminDeleteAccount PROC
+    push eax
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+
+    mov  edx, OFFSET admDelHdr
+    call WriteString
+    call Crlf
+
+    ; --- read target account ID ---
+    mov  edx, OFFSET askId
+    call WriteString
+    call ReadInt
+    mov  ebx, eax              ; EBX = target ID
+
+    ; --- linear search for matching active account ---
+    mov  ecx, totalAccounts
+    cmp  ecx, 0
+    je   admDelNoMatch
+
+    mov  esi, 0
+admDelSearch:
+    ; must be active
+    mov  edi, OFFSET accountStatus
+    add  edi, esi
+    cmp  BYTE PTR [edi], 1
+    jne  admDelNext
+
+    ; compare ID
+    mov  eax, esi
+    shl  eax, 2
+    mov  edi, OFFSET accountIDs
+    add  edi, eax
+    mov  eax, [edi]
+    cmp  eax, ebx
+    je   admDelFound
+
+admDelNext:
+    inc  esi
+    dec  ecx
+    jnz  admDelSearch
+    jmp  admDelNoMatch
+
+admDelFound:
+    ; --- ask Y/N confirmation ---
+    mov  edx, OFFSET delConfirm
+    call WriteString
+    mov  edx, OFFSET delConfirmBuf
+    mov  ecx, 3
+    call ReadString
+
+    mov  al, BYTE PTR [delConfirmBuf]
+    cmp  al, 'Y'
+    je   admDelDoIt
+    cmp  al, 'y'
+    je   admDelDoIt
+
+    mov  edx, OFFSET delCancel
+    call WriteString
+    call Crlf
+    jmp  admDelDone
+
+admDelDoIt:
+    ; status[esi] = 0
+    mov  edi, OFFSET accountStatus
+    add  edi, esi
+    mov  BYTE PTR [edi], 0
+
+    ; balance[esi] = 0
+    mov  eax, esi
+    shl  eax, 2
+    mov  edi, OFFSET accountBalances
+    add  edi, eax
+    mov  DWORD PTR [edi], 0
+
+    ; if currentUserIndex == esi, log that user out too
+    mov  eax, currentUserIndex
+    cmp  eax, esi
+    jne  admDelNoLogout
+    mov  currentUserIndex, -1
+admDelNoLogout:
+
+    mov  edx, OFFSET admDelOk
+    call WriteString
+    call Crlf
+    jmp  admDelDone
+
+admDelNoMatch:
+    mov  edx, OFFSET delNotFound
+    call WriteString
+    call Crlf
+
+admDelDone:
+    pop  edi
+    pop  esi
+    pop  edx
+    pop  ecx
+    pop  ebx
+    pop  eax
+    ret
+AdminDeleteAccount ENDP
 
 END main
